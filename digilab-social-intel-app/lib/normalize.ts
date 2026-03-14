@@ -2,7 +2,6 @@ import type {
   AccountRow,
   BenchmarkAccount,
   InputMode,
-  LinkInput,
   NormalizedData,
   Platform,
   RawRecord,
@@ -230,7 +229,6 @@ export function normalizeRows(
   rows: RawRecord[],
   opts?: {
     mappingOverride?: MappingOverride;
-    links?: LinkInput[];
     benchmarks?: BenchmarkAccount[];
     benchmarkNotes?: { account: string; platform: Platform; note: string; niche?: string }[];
   }
@@ -246,7 +244,6 @@ export function normalizeRows(
     accounts,
     content,
     benchmarks: opts?.benchmarks || [],
-    links: opts?.links || [],
     benchmarkNotes: opts?.benchmarkNotes || [],
   };
 }
@@ -283,13 +280,10 @@ export function normalizeBenchmarkRows(
 
 export function detectInputModes(normalized: NormalizedData): InputMode[] {
   const hasStructured = normalized.content.length > 0 || normalized.accounts.length > 0;
-  const hasLinks = normalized.links.length > 0;
   const hasBench = normalized.benchmarks.length > 0 || normalized.benchmarkNotes.length > 0;
 
   const modes: InputMode[] = [];
-  if (hasLinks && !hasStructured) modes.push("link-first");
-  if (hasStructured && !hasLinks) modes.push("structured-data");
-  if (hasStructured && hasLinks) modes.push("hybrid");
+  if (hasStructured) modes.push("structured-data");
   if (hasBench) modes.push("benchmark-add-on");
 
   if (!modes.length) modes.push("structured-data");

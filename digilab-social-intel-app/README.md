@@ -3,7 +3,7 @@
 Production-ready social media intelligence dashboard built with **Next.js + TypeScript + Tailwind**.
 
 It supports the digilab-social-intel workflow:
-1. Identify input mode (link-first / structured-data / hybrid / benchmark add-on)
+1. Identify input mode (structured-data / benchmark add-on)
 2. Normalize data into a unified schema
 3. Compute core KPIs
 4. Rank top content by weighted logic
@@ -20,7 +20,6 @@ It supports the digilab-social-intel workflow:
 ## Features
 - CSV/TSV/XLSX upload
 - Paste Google Sheets table (tab/csv)
-- Optional social links input
 - Optional benchmark account input
 - Optional benchmark CSV/XLSX upload
 - Optional qualitative benchmark notes
@@ -100,7 +99,6 @@ No required environment variables for current version.
 
 ## Notes on Data Integrity
 - Structured data is treated as source of truth.
-- Public link analysis is supplemental only.
 - Missing denominators are never fabricated; metrics are shown as `N/D`.
 - Proxy metrics are labeled when using impressions/reach substitutes.
 

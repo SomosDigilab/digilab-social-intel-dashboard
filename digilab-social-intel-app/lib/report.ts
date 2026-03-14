@@ -92,9 +92,6 @@ export function buildReportSections(
     kpis.save_rate === null ? "Falta saves/reach para calcular save rate" : null,
     kpis.share_rate === null ? "Falta shares/reach para calcular share rate" : null,
     kpis.ctr === null ? "Falta clicks/impressions para CTR" : null,
-    normalized.links.length > 0 && normalized.content.length === 0
-      ? "Links públicos sin data estructurada: solo observación cualitativa"
-      : null,
   ].filter((x): x is string => Boolean(x));
 
   const topSnapshot = top3.map((item) => ({
@@ -139,9 +136,8 @@ export function buildReportSections(
       `Frecuencia de publicación diaria: ${formatMetric(kpis.posting_frequency)}`,
     ],
     qualitativeObservations: [
-      `Links públicos cargados: ${normalized.links.length}.`,
       `Notas benchmark cualitativas: ${normalized.benchmarkNotes.length}.`,
-      "Public link analysis se trata como complemento, no como fuente principal de métricas privadas.",
+      "El análisis utiliza exclusivamente datos estructurados exportados.",
     ],
     inferences: [
       "El desempeño puede mejorar si se estandariza medición por pieza y objetivo.",

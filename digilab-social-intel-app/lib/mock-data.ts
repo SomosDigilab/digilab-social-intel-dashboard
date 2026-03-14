@@ -1,4 +1,4 @@
-import type { BenchmarkAccount, BenchmarkNote, LinkInput, RawRecord } from "@/types/social";
+import type { BenchmarkAccount, BenchmarkNote, RawRecord } from "@/types/social";
 
 export const sampleRows: RawRecord[] = [
   {
@@ -246,12 +246,6 @@ export const sampleRows: RawRecord[] = [
     clicks: 310,
     retention_rate: 0.34,
   },
-];
-
-export const sampleLinks: LinkInput[] = [
-  { url: "https://www.instagram.com/naiminunez/", platform: "instagram" },
-  { url: "https://www.tiktok.com/@naiminunez", platform: "tiktok" },
-  { url: "https://www.youtube.com/@solteraventuras", platform: "youtube" },
 ];
 
 export const sampleBenchmarks: BenchmarkAccount[] = [

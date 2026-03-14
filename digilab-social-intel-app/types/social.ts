@@ -1,11 +1,6 @@
 export type Platform = "instagram" | "tiktok" | "youtube" | "facebook" | "unknown";
 
-export type InputMode = "link-first" | "structured-data" | "hybrid" | "benchmark-add-on";
-
-export interface LinkInput {
-  url: string;
-  platform: Platform;
-}
+export type InputMode = "structured-data" | "benchmark-add-on";
 
 export interface BenchmarkNote {
   account: string;
@@ -83,7 +78,6 @@ export interface NormalizedData {
   accounts: AccountRow[];
   content: ContentRow[];
   benchmarks: BenchmarkAccount[];
-  links: LinkInput[];
   benchmarkNotes: BenchmarkNote[];
 }
 

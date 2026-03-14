@@ -7,20 +7,17 @@ import type {
   AnalysisOutput,
   BenchmarkAccount,
   BenchmarkNote,
-  LinkInput,
   RawRecord,
 } from "@/types/social";
 
 export function runAnalysis(params: {
   rows: RawRecord[];
   mappingOverride?: MappingOverride;
-  links?: LinkInput[];
   benchmarks?: BenchmarkAccount[];
   benchmarkNotes?: BenchmarkNote[];
 }): AnalysisOutput {
   const normalized = normalizeRows(params.rows, {
     mappingOverride: params.mappingOverride,
-    links: params.links,
     benchmarks: params.benchmarks,
     benchmarkNotes: params.benchmarkNotes,
   });
