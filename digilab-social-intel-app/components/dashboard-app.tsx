@@ -19,6 +19,7 @@ import { computeKpis } from "@/lib/metrics";
 import { buildBenchmarkTable } from "@/lib/benchmark";
 import { buildReportSections } from "@/lib/report";
 import type {
+  AnalysisOutput,
   BenchmarkAccount,
   BenchmarkNote,
   Platform,
@@ -136,18 +137,20 @@ function aggregateKpis(
 }
 
 export function DashboardApp() {
-  const [rawRows, setRawRows] = useState<RawRecord[]>(sampleRows);
+  const [rawRows, setRawRows] = useState<RawRecord[]>([]);
   const [mappingOverride, setMappingOverride] = useState<MappingOverride>({});
   const [pastedTable, setPastedTable] = useState("");
-  const [linkInput, setLinkInput] = useState(sampleLinks.map((l) => l.url).join("\n"));
-  const [benchmarks, setBenchmarks] = useState<BenchmarkAccount[]>(sampleBenchmarks);
+  const [linkInput, setLinkInput] = useState("");
+  const [benchmarks, setBenchmarks] = useState<BenchmarkAccount[]>([]);
   const [benchmarkDraft, setBenchmarkDraft] = useState<BenchmarkAccount>(emptyBenchmark);
-  const [benchmarkNotesText, setBenchmarkNotesText] = useState(
-    sampleBenchmarkNotes.map((n) => `${n.account}|${n.platform}|${n.note}|${n.niche || ""}`).join("\n")
-  );
+  const [benchmarkNotesText, setBenchmarkNotesText] = useState("");
   const [filters, setFilters] = useState<FilterState>(initialFilters);
-  const [status, setStatus] = useState("Loaded sample dataset.");
+  const [status, setStatus] = useState("Upload structured data and click Analyze account to generate insights.");
   const [aggregationMode, setAggregationMode] = useState<"median" | "average">("median");
+  const [analysisState, setAnalysisState] = useState<"idle" | "loading" | "success" | "error">("idle");
+  const [analysisError, setAnalysisError] = useState<string | null>(null);
+  const [analysisResult, setAnalysisResult] = useState<AnalysisOutput | null>(null);
+  const [analyzedSignature, setAnalyzedSignature] = useState<string | null>(null);
 
   const autoMapping = useMemo(() => inferMapping(rawRows.length ? Object.keys(rawRows[0]) : []), [rawRows]);
 
@@ -188,40 +191,80 @@ export function DashboardApp() {
     });
   }, [rawRows, autoMapping, mappingOverride, filters]);
 
-  const analysis = useMemo(() => {
-    const links = parseLinks(linkInput);
-    const benchmarkNotes = parseBenchmarkNotes(benchmarkNotesText);
+  const links = useMemo(() => parseLinks(linkInput), [linkInput]);
+  const benchmarkNotes = useMemo(() => parseBenchmarkNotes(benchmarkNotesText), [benchmarkNotesText]);
 
-    const base = runAnalysis({
-      rows: filteredRows,
-      mappingOverride,
-      links,
-      benchmarks,
-      benchmarkNotes,
-    });
+  const analysisSignature = useMemo(
+    () => JSON.stringify({ filteredRows, mappingOverride, links, benchmarks, benchmarkNotes, aggregationMode }),
+    [filteredRows, mappingOverride, links, benchmarks, benchmarkNotes, aggregationMode]
+  );
 
-    const adjustedKpis = aggregateKpis(base.contentWithMetrics, aggregationMode);
-    const benchmarkTable = buildBenchmarkTable(adjustedKpis, base.normalized);
-    const report = buildReportSections(base.normalized, adjustedKpis, base.contentWithMetrics, benchmarkTable);
-
-    return {
-      ...base,
-      kpis: adjustedKpis,
-      benchmarkTable,
-      report,
-      rankedTop5: base.contentWithMetrics.slice(0, 5),
-    };
-  }, [filteredRows, mappingOverride, linkInput, benchmarks, benchmarkNotesText, aggregationMode]);
+  const analysisIsStale = analyzedSignature !== null && analyzedSignature !== analysisSignature;
 
   const options = useMemo(() => {
-    const c = analysis.normalized.content;
-    return {
-      platform: unique(c.map((x) => String(x.platform).toLowerCase())),
-      format: unique(c.map((x) => String(x.format || "").toLowerCase())),
-      topic: unique(c.map((x) => String(x.topic || "").toLowerCase())),
-      campaign: unique(c.map((x) => String(x.campaign_name || "").toLowerCase())),
+    const map = { ...autoMapping, ...mappingOverride };
+    const get = (row: RawRecord, field: string) => {
+      const key = map[field] || field;
+      return String(row[key] || "");
     };
-  }, [analysis.normalized.content]);
+
+    return {
+      platform: unique(filteredRows.map((row) => get(row, "platform").toLowerCase())),
+      format: unique(filteredRows.map((row) => get(row, "format").toLowerCase())),
+      topic: unique(filteredRows.map((row) => get(row, "topic").toLowerCase())),
+      campaign: unique(filteredRows.map((row) => get(row, "campaign_name").toLowerCase())),
+    };
+  }, [filteredRows, autoMapping, mappingOverride]);
+
+  const runCurrentAnalysis = async () => {
+    if (!rawRows.length) {
+      setAnalysisState("error");
+      setAnalysisError("No structured data available. Upload or paste tabular data before analyzing.");
+      setStatus("No structured data to analyze.");
+      return;
+    }
+
+    if (!filteredRows.length) {
+      setAnalysisState("error");
+      setAnalysisError("Current filters removed all rows. Reset filters or change the date range.");
+      setStatus("No rows match current filters.");
+      return;
+    }
+
+    setAnalysisState("loading");
+    setAnalysisError(null);
+    setStatus("Analyzing account data...");
+
+    try {
+      await new Promise((resolve) => setTimeout(resolve, 150));
+      const base = runAnalysis({
+        rows: filteredRows,
+        mappingOverride,
+        links,
+        benchmarks,
+        benchmarkNotes,
+      });
+
+      const adjustedKpis = aggregateKpis(base.contentWithMetrics, aggregationMode);
+      const benchmarkTable = buildBenchmarkTable(adjustedKpis, base.normalized);
+      const report = buildReportSections(base.normalized, adjustedKpis, base.contentWithMetrics, benchmarkTable);
+
+      setAnalysisResult({
+        ...base,
+        kpis: adjustedKpis,
+        benchmarkTable,
+        report,
+        rankedTop5: base.contentWithMetrics.slice(0, 5),
+      });
+      setAnalyzedSignature(analysisSignature);
+      setAnalysisState("success");
+      setStatus(`Analysis complete. Processed ${filteredRows.length} structured rows.`);
+    } catch (error) {
+      setAnalysisState("error");
+      setAnalysisError(error instanceof Error ? error.message : "Unable to analyze current dataset.");
+      setStatus("Analysis failed.");
+    }
+  };
 
   const applyPastedTable = () => {
     const parsed = parsePastedTable(pastedTable);
@@ -231,6 +274,10 @@ export function DashboardApp() {
     }
     setRawRows(normalizeRawRows(parsed));
     setFilters(initialFilters);
+    setAnalysisState("idle");
+    setAnalysisResult(null);
+    setAnalysisError(null);
+    setAnalyzedSignature(null);
     setStatus(`Imported ${parsed.length} rows from pasted table.`);
   };
 
@@ -243,6 +290,10 @@ export function DashboardApp() {
     );
     setMappingOverride({});
     setFilters(initialFilters);
+    setAnalysisState("idle");
+    setAnalysisError(null);
+    setAnalysisResult(null);
+    setAnalyzedSignature(null);
     setStatus("Sample data loaded.");
   };
 
@@ -255,6 +306,10 @@ export function DashboardApp() {
       }
       setRawRows(normalizeRawRows(parsed));
       setFilters(initialFilters);
+      setAnalysisState("idle");
+      setAnalysisResult(null);
+      setAnalysisError(null);
+      setAnalyzedSignature(null);
       setStatus(`Loaded ${parsed.length} rows from ${file.name}.`);
     } catch (error) {
       setStatus(error instanceof Error ? error.message : "Unable to parse file.");
@@ -291,7 +346,8 @@ export function DashboardApp() {
   };
 
   const fairnessNotes = useMemo(() => {
-    return analysis.normalized.benchmarks.map((b) => {
+    if (!analysisResult) return [];
+    return analysisResult.normalized.benchmarks.map((b) => {
       const caveats: string[] = [];
       if (!b.niche) caveats.push("niche not provided");
       if (!b.followers_current) caveats.push("account size missing");
@@ -300,16 +356,18 @@ export function DashboardApp() {
         ? `${b.handle_or_url}: fair-comparison caveat -> ${caveats.join(", ")}`
         : `${b.handle_or_url}: comparable benchmark inputs provided.`;
     });
-  }, [analysis.normalized.benchmarks]);
+  }, [analysisResult]);
 
   const dateRangeHint = useMemo(() => {
-    const dates = analysis.normalized.content
-      .map((c) => c.publish_date)
+    const map = { ...autoMapping, ...mappingOverride };
+    const key = map.publish_date || "publish_date";
+    const dates = filteredRows
+      .map((row) => toDateString(String(row[key] || "")))
       .filter((d): d is string => Boolean(d))
       .sort();
     if (!dates.length) return "No dated content in current dataset.";
     return `Available date range: ${fmtDate(dates[0])} → ${fmtDate(dates[dates.length - 1])}`;
-  }, [analysis.normalized.content]);
+  }, [filteredRows, autoMapping, mappingOverride]);
 
   return (
     <div className="min-h-screen bg-zinc-50 text-zinc-900 dark:bg-zinc-950 dark:text-zinc-100">
@@ -322,7 +380,7 @@ export function DashboardApp() {
             </p>
           </div>
           <div className="rounded-xl bg-amber-50 px-3 py-2 text-xs font-medium text-amber-700 dark:bg-amber-900/30 dark:text-amber-300">
-            {analysis.inputModes.join(" · ")}
+            {analysisResult ? analysisResult.inputModes.join(" · ") : "Awaiting analysis"}
           </div>
         </div>
 
@@ -364,13 +422,21 @@ export function DashboardApp() {
                 placeholder="One URL per line"
               />
 
+              <button
+                type="button"
+                onClick={() => void runCurrentAnalysis()}
+                className="mt-3 w-full rounded-lg bg-blue-600 px-3 py-2 text-xs font-semibold text-white hover:bg-blue-500"
+              >
+                Analyze account
+              </button>
+
               <div className="mt-3 flex gap-2">
                 <button
                   type="button"
                   onClick={loadSample}
-                  className="flex-1 rounded-lg bg-amber-500 px-3 py-2 text-xs font-semibold text-zinc-950 hover:bg-amber-400"
+                  className="flex-1 rounded-lg border border-amber-300 bg-amber-50 px-3 py-2 text-xs font-semibold text-amber-800 hover:bg-amber-100 dark:border-amber-700 dark:bg-amber-900/20 dark:text-amber-300"
                 >
-                  Load sample
+                  Load sample (optional)
                 </button>
                 <button
                   type="button"
@@ -382,6 +448,11 @@ export function DashboardApp() {
               </div>
 
               <p className="mt-3 text-xs text-zinc-500 dark:text-zinc-400">{status}</p>
+              {analysisIsStale && analysisResult && (
+                <p className="mt-2 rounded-lg border border-amber-200 bg-amber-50 px-2 py-1 text-xs text-amber-700 dark:border-amber-900 dark:bg-amber-900/20 dark:text-amber-300">
+                  Inputs changed since last run. Click Analyze account to refresh results.
+                </p>
+              )}
             </section>
 
             <section className="rounded-2xl border border-zinc-200 bg-white p-4 shadow-sm dark:border-zinc-800 dark:bg-zinc-900">
@@ -556,27 +627,44 @@ export function DashboardApp() {
           </aside>
 
           <main className="space-y-4">
+            {analysisState === "idle" && (
+              <section className="rounded-2xl border border-zinc-200 bg-white p-6 text-sm text-zinc-600 shadow-sm dark:border-zinc-800 dark:bg-zinc-900 dark:text-zinc-300">
+                No analysis yet. Upload structured data, optionally add links/benchmarks, then click <strong>Analyze account</strong>.
+              </section>
+            )}
+            {analysisState === "loading" && (
+              <section className="rounded-2xl border border-blue-200 bg-blue-50 p-6 text-sm text-blue-700 shadow-sm dark:border-blue-900 dark:bg-blue-950/30 dark:text-blue-200">
+                Running analysis on structured data...
+              </section>
+            )}
+            {analysisState === "error" && (
+              <section className="rounded-2xl border border-red-200 bg-red-50 p-6 text-sm text-red-700 shadow-sm dark:border-red-900 dark:bg-red-950/30 dark:text-red-200">
+                {analysisError || "Unable to analyze the current input."}
+              </section>
+            )}
+            {analysisState === "success" && analysisResult && (
+            <>
             <section className="rounded-2xl border border-zinc-200 bg-white p-4 shadow-sm dark:border-zinc-800 dark:bg-zinc-900 print:shadow-none">
               <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
                 <h2 className="text-lg font-semibold">Executive Summary</h2>
                 <div className="flex gap-2">
                   <button
                     type="button"
-                    onClick={() => exportSummaryJson(analysis)}
+                    onClick={() => analysisResult && exportSummaryJson(analysisResult)}
                     className="rounded-lg border border-zinc-300 px-3 py-1.5 text-xs font-semibold hover:bg-zinc-50 dark:border-zinc-700 dark:hover:bg-zinc-800"
                   >
                     Export JSON
                   </button>
                   <button
                     type="button"
-                    onClick={() => exportKpiCsv(analysis)}
+                    onClick={() => analysisResult && exportKpiCsv(analysisResult)}
                     className="rounded-lg border border-zinc-300 px-3 py-1.5 text-xs font-semibold hover:bg-zinc-50 dark:border-zinc-700 dark:hover:bg-zinc-800"
                   >
                     Export KPI CSV
                   </button>
                   <button
                     type="button"
-                    onClick={() => exportTopContentCsv(analysis)}
+                    onClick={() => analysisResult && exportTopContentCsv(analysisResult)}
                     className="rounded-lg border border-zinc-300 px-3 py-1.5 text-xs font-semibold hover:bg-zinc-50 dark:border-zinc-700 dark:hover:bg-zinc-800"
                   >
                     Export Top Content
@@ -591,7 +679,7 @@ export function DashboardApp() {
                 </div>
               </div>
               <ul className="space-y-1 text-sm text-zinc-700 dark:text-zinc-300">
-                {analysis.report.executiveSummary.map((item) => (
+                {analysisResult.report.executiveSummary.map((item) => (
                   <li key={item}>• {item}</li>
                 ))}
               </ul>
@@ -599,16 +687,16 @@ export function DashboardApp() {
 
             <section className="grid gap-3 md:grid-cols-2 xl:grid-cols-5">
               {[
-                ["Total engagements", fmtNumber(analysis.kpis.total_engagements)],
-                ["ER by reach", fmtPercent(analysis.kpis.engagement_rate_by_reach)],
-                ["ER by followers", fmtPercent(analysis.kpis.engagement_rate_by_followers)],
-                ["Save rate", fmtPercent(analysis.kpis.save_rate)],
-                ["Share rate", fmtPercent(analysis.kpis.share_rate)],
-                ["Comment rate", fmtPercent(analysis.kpis.comment_rate)],
-                ["CTR", fmtPercent(analysis.kpis.ctr)],
-                ["Retention", fmtPercent(analysis.kpis.retention_rate)],
-                ["Follower growth", fmtPercent(analysis.kpis.follower_growth_rate)],
-                ["Posting frequency/day", analysis.kpis.posting_frequency ? analysis.kpis.posting_frequency.toFixed(2) : "N/D"],
+                ["Total engagements", fmtNumber(analysisResult.kpis.total_engagements)],
+                ["ER by reach", fmtPercent(analysisResult.kpis.engagement_rate_by_reach)],
+                ["ER by followers", fmtPercent(analysisResult.kpis.engagement_rate_by_followers)],
+                ["Save rate", fmtPercent(analysisResult.kpis.save_rate)],
+                ["Share rate", fmtPercent(analysisResult.kpis.share_rate)],
+                ["Comment rate", fmtPercent(analysisResult.kpis.comment_rate)],
+                ["CTR", fmtPercent(analysisResult.kpis.ctr)],
+                ["Retention", fmtPercent(analysisResult.kpis.retention_rate)],
+                ["Follower growth", fmtPercent(analysisResult.kpis.follower_growth_rate)],
+                ["Posting frequency/day", analysisResult.kpis.posting_frequency ? analysisResult.kpis.posting_frequency.toFixed(2) : "N/D"],
               ].map(([label, value]) => (
                 <article
                   key={label}
@@ -620,7 +708,7 @@ export function DashboardApp() {
               ))}
             </section>
 
-            <TrendChart points={analysis.trends} />
+            <TrendChart points={analysisResult.trends} />
 
             <section className="rounded-2xl border border-zinc-200 bg-white p-4 shadow-sm dark:border-zinc-800 dark:bg-zinc-900">
               <h3 className="mb-3 text-base font-semibold">Content Performance Snapshot</h3>
@@ -637,7 +725,7 @@ export function DashboardApp() {
                     </tr>
                   </thead>
                   <tbody>
-                    {analysis.report.contentSnapshot.map((row, idx) => (
+                    {analysisResult.report.contentSnapshot.map((row, idx) => (
                       <tr key={`${row.content_theme}-${idx}`} className="border-b border-zinc-200 dark:border-zinc-800">
                         <td className="px-3 py-2">{row.content_theme}</td>
                         <td className="px-3 py-2">{row.platform}</td>
@@ -659,7 +747,7 @@ export function DashboardApp() {
             <section className="rounded-2xl border border-zinc-200 bg-white p-4 shadow-sm dark:border-zinc-800 dark:bg-zinc-900">
               <h3 className="mb-3 text-base font-semibold">Top 3 Content Breakdown</h3>
               <div className="grid gap-3 md:grid-cols-3">
-                {analysis.report.top3Breakdown.map((item, idx) => (
+                {analysisResult.report.top3Breakdown.map((item, idx) => (
                   <article
                     key={`${item.title}-${idx}`}
                     className="rounded-xl border border-zinc-200 bg-zinc-50 p-3 dark:border-zinc-700 dark:bg-zinc-950"
@@ -703,7 +791,7 @@ export function DashboardApp() {
                       </tr>
                     </thead>
                     <tbody>
-                      {analysis.benchmarkTable.map((row) => (
+                      {analysisResult.benchmarkTable.map((row) => (
                         <tr key={row.metric} className="border-b border-zinc-200 dark:border-zinc-800">
                           <td className="px-3 py-2">{row.metric}</td>
                           <td className="px-3 py-2">{row.account_value === null ? "N/D" : row.account_value.toFixed(4)}</td>
@@ -724,11 +812,11 @@ export function DashboardApp() {
                     <li key={note}>• {note}</li>
                   ))}
                 </ul>
-                {!!analysis.normalized.benchmarkNotes.length && (
+                {!!analysisResult.normalized.benchmarkNotes.length && (
                   <div className="mt-3 rounded-lg border border-zinc-200 bg-zinc-50 p-3 dark:border-zinc-700 dark:bg-zinc-950">
                     <div className="mb-2 text-xs font-semibold uppercase tracking-wide text-zinc-500">User qualitative notes</div>
                     <ul className="space-y-1 text-xs">
-                      {analysis.normalized.benchmarkNotes.map((n, idx) => (
+                      {analysisResult.normalized.benchmarkNotes.map((n, idx) => (
                         <li key={`${n.account}-${idx}`}>• {n.account}: {n.note}</li>
                       ))}
                     </ul>
@@ -745,7 +833,7 @@ export function DashboardApp() {
                     Quantitative analysis
                   </div>
                   <ul className="space-y-1">
-                    {analysis.report.quantitativeInsights.map((item) => (
+                    {analysisResult.report.quantitativeInsights.map((item) => (
                       <li key={item}>• {item}</li>
                     ))}
                   </ul>
@@ -755,7 +843,7 @@ export function DashboardApp() {
                     Qualitative observation
                   </div>
                   <ul className="space-y-1">
-                    {analysis.report.qualitativeObservations.map((item) => (
+                    {analysisResult.report.qualitativeObservations.map((item) => (
                       <li key={item}>• {item}</li>
                     ))}
                   </ul>
@@ -765,7 +853,7 @@ export function DashboardApp() {
                     Inference
                   </div>
                   <ul className="space-y-1">
-                    {analysis.report.inferences.map((item) => (
+                    {analysisResult.report.inferences.map((item) => (
                       <li key={item}>• {item}</li>
                     ))}
                   </ul>
@@ -788,7 +876,7 @@ export function DashboardApp() {
                     </tr>
                   </thead>
                   <tbody>
-                    {analysis.report.actionPlan.map((row, idx) => (
+                    {analysisResult.report.actionPlan.map((row, idx) => (
                       <tr key={`${row.priority}-${idx}`} className="border-b border-zinc-200 dark:border-zinc-800">
                         <td className="px-3 py-2 font-semibold">{row.priority}</td>
                         <td className="px-3 py-2">{row.action}</td>
@@ -805,11 +893,11 @@ export function DashboardApp() {
 
             <section className="rounded-2xl border border-zinc-200 bg-white p-4 shadow-sm dark:border-zinc-800 dark:bg-zinc-900">
               <h3 className="mb-3 text-base font-semibold">Data Gaps & Caveats</h3>
-              {!analysis.report.dataGaps.length ? (
+              {!analysisResult.report.dataGaps.length ? (
                 <p className="text-sm text-zinc-600 dark:text-zinc-300">No critical gaps detected for current filtered scope.</p>
               ) : (
                 <ul className="space-y-1 text-sm text-zinc-700 dark:text-zinc-300">
-                  {analysis.report.dataGaps.map((gap) => (
+                  {analysisResult.report.dataGaps.map((gap) => (
                     <li key={gap}>• {gap}</li>
                   ))}
                 </ul>
@@ -834,7 +922,7 @@ export function DashboardApp() {
                     </tr>
                   </thead>
                   <tbody>
-                    {analysis.rankedTop5.map((item, idx) => (
+                    {analysisResult.rankedTop5.map((item, idx) => (
                       <tr key={item.content_id} className="border-b border-zinc-200 dark:border-zinc-800">
                         <td className="px-3 py-2">{idx + 1}</td>
                         <td className="px-3 py-2">
@@ -856,6 +944,8 @@ export function DashboardApp() {
                 </table>
               </div>
             </section>
+            </>
+            )}
           </main>
         </div>
       </div>
