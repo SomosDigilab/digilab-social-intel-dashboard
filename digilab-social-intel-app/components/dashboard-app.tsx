@@ -250,7 +250,9 @@ export function DashboardApp() {
   const applyPastedTable = () => {
     const parsed = parsePastedTable(pastedTable);
     if (!parsed.length) {
-      setStatus("No se detectaron filas válidas en tabla pegada.");
+      setAnalysisState("error");
+      setAnalysisError("No valid rows were detected in the pasted table.");
+      setStatus("No valid rows were detected in the pasted table.");
       return;
     }
     setRawRows(normalizeRawRows(parsed));
@@ -281,6 +283,8 @@ export function DashboardApp() {
     try {
       const parsed = await parseTabularFile(file);
       if (!parsed.length) {
+        setAnalysisState("error");
+        setAnalysisError("Uploaded file has no rows.");
         setStatus("Uploaded file has no rows.");
         return;
       }
@@ -292,7 +296,10 @@ export function DashboardApp() {
       setAnalyzedSignature(null);
       setStatus(`Loaded ${parsed.length} rows from ${file.name}.`);
     } catch (error) {
-      setStatus(error instanceof Error ? error.message : "Unable to parse file.");
+      const message = error instanceof Error ? error.message : "Unable to parse file.";
+      setAnalysisState("error");
+      setAnalysisError(message);
+      setStatus(message);
     }
   };
 
